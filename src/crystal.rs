@@ -8,14 +8,17 @@ use crate::decay::DecaySchedule;
 use crate::decoder::{Reconstruction, TileDecoder};
 use crate::encoder::TileEncoder;
 use crate::error::{CrystalError, Result};
-use crate::index::{CrystalIndex, TileMeta};
+use crate::index::{words, CrystalIndex, TileMeta};
 use crate::tile::{SalienceMap, Tile, TileId};
 
 /// Statistics about a crystal.
 #[derive(Debug, Clone)]
 pub struct CrystalStats {
     pub tile_count: usize,
+    /// Size of the tile files.
     pub total_bytes: u64,
+    /// Files in the store that could not be read as tiles when it was opened.
+    pub corrupt: Vec<PathBuf>,
     pub avg_valence: f64,
     pub max_valence: f64,
     pub min_valence: f64,
@@ -30,6 +33,24 @@ pub struct Crystal {
     encoder: TileEncoder,
     decoder: TileDecoder,
     decay: DecaySchedule,
+    corrupt: Vec<PathBuf>,
+}
+
+/// Longest summary `reconsolidate` will grow a tile to, in bytes.
+pub const MAX_SUMMARY_BYTES: usize = 8192;
+
+fn meta(tile: &Tile) -> TileMeta {
+    let mut all: std::collections::HashSet<String> = words(&tile.summary).collect();
+    for value in tile.constraints.values() {
+        all.extend(words(value));
+    }
+    TileMeta {
+        id: tile.id.clone(),
+        valence: tile.valence,
+        created: tile.created_at,
+        accessed: tile.accessed_at,
+        words: all,
+    }
 }
 
 impl Crystal {
@@ -42,30 +63,18 @@ impl Crystal {
         fs::create_dir_all(&tiles_dir)?;
 
         // Load existing tiles into index.
+        let mut corrupt = Vec::new();
         for entry in fs::read_dir(&tiles_dir)? {
-            let entry = entry?;
-            if entry.path().extension().map_or(false, |e| e == "json") {
-                let data = fs::read_to_string(entry.path())?;
-                match serde_json::from_str::<Tile>(&data) {
-                    Ok(tile) => {
-                        let meta = TileMeta {
-                            id: tile.id.clone(),
-                            valence: tile.valence,
-                            created: tile.created_at,
-                            accessed: tile.accessed_at,
-                            constraints: tile.constraints.keys().cloned().collect(),
-                        };
-                        index.insert(meta);
-                    }
-                    Err(e) => {
-                        let tile_id = entry
-                            .path()
-                            .file_stem()
-                            .unwrap()
-                            .to_string_lossy()
-                            .to_string();
-                        eprintln!("Warning: corrupt tile {}: {}", tile_id, e);
-                    }
+            let file = entry?.path();
+            if file.extension().is_some_and(|e| e == "json") {
+                let tile = fs::read(&file)
+                    .ok()
+                    .and_then(|data| serde_json::from_slice::<Tile>(&data).ok())
+                    // A tile must be stored under its own id.
+                    .filter(|t| file.file_stem().is_some_and(|s| s == t.id.0.as_str()));
+                match tile {
+                    Some(tile) => index.insert(meta(&tile)),
+                    None => corrupt.push(file),
                 }
             }
         }
@@ -76,62 +85,56 @@ impl Crystal {
             encoder: TileEncoder::default(),
             decoder: TileDecoder::default(),
             decay: DecaySchedule::default(),
+            corrupt,
         })
     }
 
     /// Crystallize content into a new tile.
+    /// Store `content`. A given valence must be between 0 and 1.
     pub fn crystallize(&mut self, content: &str, salience: SalienceMap) -> Result<TileId> {
+        if salience.valence.is_some_and(|v| !(0.0..=1.0).contains(&v)) {
+            return Err(CrystalError::InvalidArgument(
+                "valence must be between 0 and 1".into(),
+            ));
+        }
         let tile = self.encoder.encode(content, &salience);
-        let id = tile.id.clone();
-
         self.persist_tile(&tile)?;
-
-        let meta = TileMeta {
-            id: tile.id.clone(),
-            valence: tile.valence,
-            created: tile.created_at,
-            accessed: tile.accessed_at,
-            constraints: tile.constraints.keys().cloned().collect(),
-        };
-        self.index.insert(meta);
-
-        Ok(id)
+        self.index.insert(meta(&tile));
+        Ok(tile.id)
     }
 
-    /// Recall a specific tile with context-dependent reconstruction.
     pub fn recall(&self, tile_id: &TileId, context: &str) -> Result<Reconstruction> {
         let tile = self.load_tile(tile_id)?;
         Ok(self.decoder.decode(&tile, context))
     }
 
     /// Recall multiple tiles matching a query.
+    /// Up to `limit` memories whose stored summary or extracted values share
+    /// words with `query`. Exact words only, no meaning.
     pub fn recall_collective(&self, query: &str, limit: usize) -> Result<Vec<Reconstruction>> {
-        let keywords: Vec<&str> = query.split_whitespace().collect();
-        let ids = self.index.query(&keywords, limit);
-
-        let mut results = Vec::new();
-        for id in &ids {
-            if let Ok(tile) = self.load_tile(id) {
-                results.push(self.decoder.decode(&tile, query));
-            }
-        }
-
-        Ok(results)
+        self.index
+            .query(&[query], limit)
+            .iter()
+            .map(|id| Ok(self.decoder.decode(&self.load_tile(id)?, query)))
+            .collect()
     }
 
-    /// Forget tiles older than the given duration (using decay schedule).
     pub fn forget(&mut self, older_than: Duration) -> Result<usize> {
-        let cutoff = Utc::now()
-            - chrono::Duration::from_std(older_than).unwrap_or(chrono::Duration::seconds(0));
+        // An age longer than the calendar reaches means nothing is that old.
+        let cutoff = chrono::Duration::from_std(older_than)
+            .ok()
+            .and_then(|d| Utc::now().checked_sub_signed(d));
+        let Some(cutoff) = cutoff else {
+            return Ok(0);
+        };
         let mut forgotten = 0;
 
         let ids_to_check: Vec<TileId> = self.index.all_ids();
         for id in &ids_to_check {
-            if let Ok(tile) = self.load_tile(id) {
-                if tile.accessed_at < cutoff && self.decay.should_forget(&tile, Utc::now()) {
-                    self.remove_tile(id)?;
-                    forgotten += 1;
-                }
+            let tile = self.load_tile(id)?;
+            if tile.accessed_at < cutoff && self.decay.should_forget(&tile, Utc::now()) {
+                self.remove_tile(id)?;
+                forgotten += 1;
             }
         }
 
@@ -142,28 +145,26 @@ impl Crystal {
     pub fn reconsolidate(&mut self, tile_id: &TileId, new_context: &str) -> Result<()> {
         let mut tile = self.load_tile(tile_id)?;
         self.decay.reconsolidate(&mut tile, new_context);
+        if tile.summary.len() > MAX_SUMMARY_BYTES {
+            return Err(CrystalError::InvalidArgument(
+                "the summary is full; the update was not stored".into(),
+            ));
+        }
         self.persist_tile(&tile)?;
-
-        // Update index.
-        self.index.remove(tile_id);
-        let meta = TileMeta {
-            id: tile.id.clone(),
-            valence: tile.valence,
-            created: tile.created_at,
-            accessed: tile.accessed_at,
-            constraints: tile.constraints.keys().cloned().collect(),
-        };
-        self.index.insert(meta);
-
+        self.index.insert(meta(&tile));
         Ok(())
     }
 
-    /// Get stats about the crystal.
     pub fn stats(&self) -> CrystalStats {
         let tile_count = self.index.len();
 
-        let tiles_dir = self.path.join("tiles");
-        let total_bytes = fs::metadata(&tiles_dir).map(|m| m.len()).unwrap_or(0);
+        let total_bytes = self
+            .index
+            .all_ids()
+            .iter()
+            .filter_map(|id| fs::metadata(self.tile_path(id).ok()?).ok())
+            .map(|m| m.len())
+            .sum();
 
         let all_meta: Vec<&TileMeta> = self
             .index
@@ -188,6 +189,7 @@ impl Crystal {
         CrystalStats {
             tile_count,
             total_bytes,
+            corrupt: self.corrupt.clone(),
             avg_valence,
             max_valence,
             min_valence,
@@ -198,29 +200,34 @@ impl Crystal {
 
     // --- Private helpers ---
 
-    fn tile_path(&self, id: &TileId) -> PathBuf {
-        self.path.join("tiles").join(format!("{}.json", id.0))
+    fn tile_path(&self, id: &TileId) -> Result<PathBuf> {
+        let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+        if id.0.is_empty() || id.0.len() > 128 || !id.0.chars().all(plain) {
+            return Err(CrystalError::InvalidArgument("not a tile id".into()));
+        }
+        Ok(self.path.join("tiles").join(format!("{}.json", id.0)))
     }
 
+    /// Written beside the target and renamed, so a tile is never half there.
     fn persist_tile(&self, tile: &Tile) -> Result<()> {
-        let path = self.tile_path(&tile.id);
-        let data = serde_json::to_string_pretty(tile)?;
-        fs::write(path, data)?;
+        let path = self.tile_path(&tile.id)?;
+        let temporary = path.with_extension("tmp");
+        fs::write(&temporary, serde_json::to_string_pretty(tile)?)?;
+        fs::rename(temporary, path)?;
         Ok(())
     }
 
     fn load_tile(&self, id: &TileId) -> Result<Tile> {
-        let path = self.tile_path(id);
+        let path = self.tile_path(id)?;
         if !path.exists() {
             return Err(CrystalError::TileNotFound(id.to_string()));
         }
         let data = fs::read_to_string(path)?;
-        let tile: Tile = serde_json::from_str(&data)?;
-        Ok(tile)
+        Ok(serde_json::from_str(&data)?)
     }
 
     fn remove_tile(&mut self, id: &TileId) -> Result<()> {
-        let path = self.tile_path(id);
+        let path = self.tile_path(id)?;
         if path.exists() {
             fs::remove_file(path)?;
         }
@@ -291,7 +298,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let mut crystal = Crystal::open(dir.path()).unwrap();
 
-        let id = crystal
+        let _id = crystal
             .crystallize(
                 "Temporary data",
                 SalienceMap {

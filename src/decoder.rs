@@ -121,7 +121,11 @@ impl TileDecoder {
         // Truncate context window.
         let mut combined = content_parts.join("\n---\n");
         if combined.len() > self.context_window {
-            combined.truncate(self.context_window);
+            let mut end = self.context_window;
+            while !combined.is_char_boundary(end) {
+                end -= 1;
+            }
+            combined.truncate(end);
         }
 
         if !all_preserved.is_empty() {

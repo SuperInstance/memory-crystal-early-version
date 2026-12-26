@@ -63,7 +63,8 @@ impl TelephoneChain {
     ///
     /// Returns the round index where survival rate stops dropping significantly.
     pub fn crystallization_point(&self) -> Option<usize> {
-        if self.tiles.len() < 3 {
+        // With no facts to lose there is nothing to measure.
+        if self.tiles.len() < 3 || self.original_facts.is_empty() {
             return None;
         }
 
@@ -179,7 +180,7 @@ mod tests {
         assert!(!timeline.is_empty());
 
         // First round should have all facts present.
-        for (_, rounds) in &timeline {
+        for rounds in timeline.values() {
             assert!(!rounds.is_empty());
         }
     }
@@ -195,8 +196,8 @@ mod tests {
 
         // Generally, survival declines with lossy rounds.
         // (This is a heuristic test — exact behavior depends on the encoder.)
-        assert!(rate_0 >= 0.0 && rate_0 <= 1.0);
-        assert!(rate_1 >= 0.0 && rate_1 <= 1.0);
+        assert!((0.0..=1.0).contains(&rate_0));
+        assert!((0.0..=1.0).contains(&rate_1));
     }
 
     #[test]

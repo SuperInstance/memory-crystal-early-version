@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use memory_crystal::{Crystal, CrystalStats, DecaySchedule, SalienceMap, TelephoneChain};
+use memory_crystal::{Crystal, DecaySchedule, SalienceMap, TelephoneChain};
 
 fn main() -> memory_crystal::Result<()> {
     println!("=== Memory Crystal: Basic Example ===\n");

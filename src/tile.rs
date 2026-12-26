@@ -8,6 +8,12 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct TileId(pub String);
 
+impl Default for TileId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TileId {
     pub fn new() -> Self {
         Self(Uuid::new_v4().to_string())
@@ -47,7 +53,7 @@ impl Tile {
     /// Record an access, updating timestamp and count.
     pub fn touch(&mut self) {
         self.accessed_at = Utc::now();
-        self.access_count += 1;
+        self.access_count = self.access_count.saturating_add(1);
     }
 
     /// Age of the tile in seconds.

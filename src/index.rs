@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -12,25 +12,35 @@ pub struct TileMeta {
     pub valence: f64,
     pub created: DateTime<Utc>,
     pub accessed: DateTime<Utc>,
-    pub constraints: HashSet<String>,
+    /// Lower-case words of the summary and the extracted values.
+    pub words: HashSet<String>,
 }
 
 /// In-memory index for fast recall queries.
-#[derive(Debug, Default, Serialize, Deserialize)]
+/// The lower-case words of `text`, the unit of keyword recall.
+pub fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .map(|w| w.trim_matches('\'').to_lowercase())
+        .filter(|w| !w.is_empty())
+}
+
+/// Saved as the list of its entries and rebuilt on load.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(from = "Vec<TileMeta>", into = "Vec<TileMeta>")]
 pub struct CrystalIndex {
     tiles: HashMap<TileId, TileMeta>,
     by_valence: BTreeMap<OrderedValence, Vec<TileId>>,
-    by_time: BTreeMap<i64, TileId>,
-    constraint_index: HashMap<String, HashSet<TileId>>,
+    by_time: BTreeSet<(DateTime<Utc>, String)>,
+    word_index: HashMap<String, HashSet<TileId>>,
 }
 
 /// Wrapper for f64 that implements Ord (BTreeMap requires it).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct OrderedValence(pub f64);
+#[derive(Debug, Clone)]
+struct OrderedValence(f64);
 
 impl PartialEq for OrderedValence {
     fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
+        self.cmp(other).is_eq()
     }
 }
 
@@ -38,13 +48,29 @@ impl Eq for OrderedValence {}
 
 impl PartialOrd for OrderedValence {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        self.0.partial_cmp(&other.0)
+        Some(self.cmp(other))
     }
 }
 
 impl Ord for OrderedValence {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.partial_cmp(other).unwrap_or(std::cmp::Ordering::Equal)
+        self.0.total_cmp(&other.0)
+    }
+}
+
+impl From<Vec<TileMeta>> for CrystalIndex {
+    fn from(entries: Vec<TileMeta>) -> Self {
+        let mut index = Self::default();
+        for meta in entries {
+            index.insert(meta);
+        }
+        index
+    }
+}
+
+impl From<CrystalIndex> for Vec<TileMeta> {
+    fn from(index: CrystalIndex) -> Self {
+        index.tiles.into_values().collect()
     }
 }
 
@@ -55,82 +81,67 @@ impl CrystalIndex {
     }
 
     /// Insert a tile into the index.
+    /// Add an entry, replacing any with the same id.
     pub fn insert(&mut self, meta: TileMeta) {
         let id = meta.id.clone();
-        let valence = meta.valence;
-        let created_ts = meta.created.timestamp();
-        let constraints = meta.constraints.clone();
-
-        // Main index.
-        self.tiles.insert(id.clone(), meta);
-
-        // Valence index.
+        self.remove(&id);
         self.by_valence
-            .entry(OrderedValence(valence))
+            .entry(OrderedValence(meta.valence))
             .or_default()
             .push(id.clone());
-
-        // Time index.
-        self.by_time.insert(created_ts, id.clone());
-
-        // Constraint index.
-        for key in &constraints {
-            self.constraint_index
-                .entry(key.clone())
+        self.by_time.insert((meta.created, id.0.clone()));
+        for word in &meta.words {
+            self.word_index
+                .entry(word.clone())
                 .or_default()
                 .insert(id.clone());
         }
+        self.tiles.insert(id, meta);
     }
 
-    /// Remove a tile from the index.
     pub fn remove(&mut self, id: &TileId) -> Option<TileMeta> {
         let meta = self.tiles.remove(id)?;
-
-        // Remove from valence index.
         if let Some(ids) = self.by_valence.get_mut(&OrderedValence(meta.valence)) {
             ids.retain(|i| i != id);
             if ids.is_empty() {
                 self.by_valence.remove(&OrderedValence(meta.valence));
             }
         }
-
-        // Remove from time index.
-        let ts = meta.created.timestamp();
-        self.by_time.remove(&ts);
-
-        // Remove from constraint index.
-        for key in &meta.constraints {
-            if let Some(set) = self.constraint_index.get_mut(key) {
+        self.by_time.remove(&(meta.created, id.0.clone()));
+        for word in &meta.words {
+            if let Some(set) = self.word_index.get_mut(word) {
                 set.remove(id);
                 if set.is_empty() {
-                    self.constraint_index.remove(key);
+                    self.word_index.remove(word);
                 }
             }
         }
-
         Some(meta)
     }
 
-    /// Query tiles by constraint keywords, returning up to `limit` matches.
-    pub fn query(&self, constraints: &[&str], limit: usize) -> Vec<TileId> {
-        let mut candidates: HashMap<TileId, usize> = HashMap::new();
-
-        for key in constraints {
-            if let Some(ids) = self.constraint_index.get(*key) {
-                for id in ids {
-                    *candidates.entry(id.clone()).or_default() += 1;
-                }
+    /// Tiles holding any of the words in `query`, most distinct matches first,
+    /// newest first among equals.
+    pub fn query(&self, query: &[&str], limit: usize) -> Vec<TileId> {
+        let wanted: HashSet<String> = query.iter().flat_map(|q| words(q)).collect();
+        let mut matches: HashMap<&TileId, usize> = HashMap::new();
+        for word in &wanted {
+            for id in self.word_index.get(word).into_iter().flatten() {
+                *matches.entry(id).or_default() += 1;
             }
         }
-
-        // Sort by number of matching constraints (descending).
-        let mut ranked: Vec<_> = candidates.into_iter().collect();
-        ranked.sort_by(|a, b| b.1.cmp(&a.1));
-
-        ranked.into_iter().take(limit).map(|(id, _)| id).collect()
+        let mut ranked: Vec<_> = matches.into_iter().collect();
+        ranked.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| self.tiles[b.0].created.cmp(&self.tiles[a.0].created))
+                .then_with(|| a.0 .0.cmp(&b.0 .0))
+        });
+        ranked
+            .into_iter()
+            .take(limit)
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
-    /// Get top tiles by valence.
     pub fn top_by_valence(&self, limit: usize) -> Vec<TileId> {
         self.by_valence
             .iter()
@@ -145,7 +156,7 @@ impl CrystalIndex {
         self.by_time
             .iter()
             .rev() // Most recent first.
-            .map(|(_, id)| id.clone())
+            .map(|(_, id)| TileId(id.clone()))
             .take(limit)
             .collect()
     }
@@ -175,13 +186,13 @@ impl CrystalIndex {
 mod tests {
     use super::*;
 
-    fn meta(valence: f64, constraints: &[&str]) -> TileMeta {
+    fn meta(valence: f64, words: &[&str]) -> TileMeta {
         TileMeta {
             id: TileId::new(),
             valence,
             created: Utc::now(),
             accessed: Utc::now(),
-            constraints: constraints.iter().map(|s| s.to_string()).collect(),
+            words: words.iter().map(|s| s.to_string()).collect(),
         }
     }
 

@@ -12,7 +12,7 @@ impl Default for TileEncoder {
     fn default() -> Self {
         Self {
             max_summary_bytes: 512,
-            constraint_extractor: ConstraintExtractor::default(),
+            constraint_extractor: ConstraintExtractor,
         }
     }
 }
@@ -66,7 +66,7 @@ impl TileEncoder {
 
         // Take sentences until we hit the byte limit.
         let mut summary = String::new();
-        for sentence in content.split_inclusive(|c: char| c == '.' || c == '!' || c == '?') {
+        for sentence in content.split_inclusive(['.', '!', '?']) {
             if summary.len() + sentence.len() > self.max_summary_bytes {
                 break;
             }
@@ -97,7 +97,8 @@ impl TileEncoder {
                 ctx.push(trimmed.to_string());
             }
         }
-        ctx.dedup();
+        let mut seen = std::collections::HashSet::new();
+        ctx.retain(|w| seen.insert(w.clone()));
         ctx.truncate(10);
         ctx
     }
@@ -136,25 +137,31 @@ impl ConstraintExtractor {
         }
 
         // Extract quoted strings as important.
-        let mut in_quote = false;
-        let mut quoted = String::new();
+        // An apostrophe between letters ("don't") or after one ("users'") does
+        // not open a quote, and one between letters does not close it.
+        let chars: Vec<char> = content.chars().collect();
+        let letter = |i: Option<usize>| {
+            i.and_then(|i| chars.get(i))
+                .is_some_and(|c| c.is_alphanumeric())
+        };
+        let mut open: Option<(char, String)> = None;
         let mut quotes = Vec::new();
-        for ch in content.chars() {
-            match ch {
-                '"' | '\'' if in_quote => {
-                    in_quote = false;
-                    if !quoted.is_empty() {
-                        quotes.push(quoted.clone());
+        for (i, &ch) in chars.iter().enumerate() {
+            match &mut open {
+                Some((mark, quoted)) => {
+                    if ch == *mark && !(ch == '\'' && letter(i.checked_add(1))) {
+                        if !quoted.is_empty() {
+                            quotes.push(std::mem::take(quoted));
+                        }
+                        open = None;
+                    } else {
+                        quoted.push(ch);
                     }
-                    quoted.clear();
                 }
-                '"' | '\'' => {
-                    in_quote = true;
+                None if ch == '"' || (ch == '\'' && !letter(i.checked_sub(1))) => {
+                    open = Some((ch, String::new()));
                 }
-                _ if in_quote => {
-                    quoted.push(ch);
-                }
-                _ => {}
+                None => {}
             }
         }
         if !quotes.is_empty() {
@@ -194,14 +201,8 @@ impl ConstraintExtractor {
         let lower = content.to_lowercase();
         let words: Vec<&str> = lower.split_whitespace().collect();
 
-        let high_count = words
-            .iter()
-            .filter(|w| high_valence.contains(&w.as_ref()))
-            .count();
-        let low_count = words
-            .iter()
-            .filter(|w| low_valence.contains(&w.as_ref()))
-            .count();
+        let high_count = words.iter().filter(|w| high_valence.contains(w)).count();
+        let low_count = words.iter().filter(|w| low_valence.contains(w)).count();
 
         if high_count + low_count == 0 {
             return 0.3; // Default low-medium valence.
