@@ -26,7 +26,9 @@ impl TileEncoder {
         } else {
             salience.constraints.clone()
         };
-        let valence = salience.valence.unwrap_or_else(|| self.constraint_extractor.valence(content));
+        let valence = salience
+            .valence
+            .unwrap_or_else(|| self.constraint_extractor.valence(content));
 
         Tile {
             id: TileId::new(),
@@ -122,7 +124,10 @@ impl ConstraintExtractor {
         let mut proper_nouns = Vec::new();
         for word in content.split_whitespace() {
             let trimmed = word.trim_matches(|c: char| !c.is_alphanumeric());
-            if trimmed.starts_with(char::is_uppercase) && trimmed.len() > 2 && !proper_nouns.contains(&trimmed) {
+            if trimmed.starts_with(char::is_uppercase)
+                && trimmed.len() > 2
+                && !proper_nouns.contains(&trimmed)
+            {
                 proper_nouns.push(trimmed);
             }
         }
@@ -162,20 +167,41 @@ impl ConstraintExtractor {
     /// Score emotional valence from text features (0.0–1.0).
     pub fn valence(&self, content: &str) -> f64 {
         let high_valence = [
-            "amazing", "incredible", "excited", "love", "fantastic", "breakthrough",
-            "critical", "urgent", "important", "dramatic", "shocking", "unbelievable",
-            "urgent", "crisis", "emergency", "disaster", "triumph", "victory",
+            "amazing",
+            "incredible",
+            "excited",
+            "love",
+            "fantastic",
+            "breakthrough",
+            "critical",
+            "urgent",
+            "important",
+            "dramatic",
+            "shocking",
+            "unbelievable",
+            "urgent",
+            "crisis",
+            "emergency",
+            "disaster",
+            "triumph",
+            "victory",
         ];
         let low_valence = [
-            "maybe", "perhaps", "minor", "routine", "normal", "fine", "okay",
-            "standard", "regular", "typical", "usual",
+            "maybe", "perhaps", "minor", "routine", "normal", "fine", "okay", "standard",
+            "regular", "typical", "usual",
         ];
 
         let lower = content.to_lowercase();
         let words: Vec<&str> = lower.split_whitespace().collect();
 
-        let high_count = words.iter().filter(|w| high_valence.contains(&w.as_ref())).count();
-        let low_count = words.iter().filter(|w| low_valence.contains(&w.as_ref())).count();
+        let high_count = words
+            .iter()
+            .filter(|w| high_valence.contains(&w.as_ref()))
+            .count();
+        let low_count = words
+            .iter()
+            .filter(|w| low_valence.contains(&w.as_ref()))
+            .count();
 
         if high_count + low_count == 0 {
             return 0.3; // Default low-medium valence.
@@ -184,12 +210,8 @@ impl ConstraintExtractor {
         let base = high_count as f64 / (high_count + low_count) as f64;
         // Boost for exclamation marks and caps.
         let excl_boost = content.matches('!').count().min(5) as f64 * 0.05;
-        let caps_boost = content
-            .chars()
-            .filter(|c| c.is_uppercase())
-            .count()
-            .min(20) as f64
-            * 0.005;
+        let caps_boost =
+            content.chars().filter(|c| c.is_uppercase()).count().min(20) as f64 * 0.005;
 
         (base + excl_boost + caps_boost).clamp(0.0, 1.0)
     }

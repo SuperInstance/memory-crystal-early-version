@@ -109,7 +109,16 @@ impl FactTracker {
 
     /// Record a round: check which original facts are still present in the tile.
     pub fn record_round(&mut self, tile: &Tile) {
-        let tile_text = format!("{} {}", tile.summary, tile.constraints.values().cloned().collect::<Vec<_>>().join(" ")).to_lowercase();
+        let tile_text = format!(
+            "{} {}",
+            tile.summary,
+            tile.constraints
+                .values()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" ")
+        )
+        .to_lowercase();
 
         for (key, original_value) in &self.facts {
             let survived = tile_text.contains(&original_value.to_lowercase());
@@ -139,14 +148,16 @@ mod tests {
 
     #[test]
     fn telephone_chain_basic() {
-        let chain = TelephoneChain::new("Alice went to Seattle on March 15th to work on Project Alpha.");
+        let chain =
+            TelephoneChain::new("Alice went to Seattle on March 15th to work on Project Alpha.");
         assert_eq!(chain.len(), 1);
         assert!(!chain.tiles[0].summary.is_empty());
     }
 
     #[test]
     fn add_rounds() {
-        let mut chain = TelephoneChain::new("Alice discovered a critical bug in the production system.");
+        let mut chain =
+            TelephoneChain::new("Alice discovered a critical bug in the production system.");
         chain.add_round("Alice found a bug in production.");
         chain.add_round("There was a bug found.");
         assert_eq!(chain.len(), 3);
@@ -175,7 +186,8 @@ mod tests {
 
     #[test]
     fn survival_rate_declines() {
-        let mut chain = TelephoneChain::new("Alice reported a critical emergency in Seattle on March 15th.");
+        let mut chain =
+            TelephoneChain::new("Alice reported a critical emergency in Seattle on March 15th.");
         let rate_0 = chain.fact_tracker.survival_rate(0);
 
         chain.add_round("Someone reported something somewhere.");

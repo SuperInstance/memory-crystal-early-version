@@ -129,7 +129,11 @@ mod tests {
         let schedule = DecaySchedule::default();
         let tile = test_tile(0.5);
         let retention = schedule.retention(&tile, Utc::now());
-        assert!(retention > 0.99, "fresh tile should have ~1.0 retention, got {}", retention);
+        assert!(
+            retention > 0.99,
+            "fresh tile should have ~1.0 retention, got {}",
+            retention
+        );
     }
 
     #[test]
@@ -179,7 +183,12 @@ mod tests {
 
         let r1 = schedule.retention(&tile1, Utc::now());
         let r2 = schedule.retention(&tile2, Utc::now());
-        assert!(r2 > r1, "more accesses should retain better: {} vs {}", r2, r1);
+        assert!(
+            r2 > r1,
+            "more accesses should retain better: {} vs {}",
+            r2,
+            r1
+        );
     }
 
     #[test]

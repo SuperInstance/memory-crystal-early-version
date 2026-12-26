@@ -58,7 +58,12 @@ impl Crystal {
                         index.insert(meta);
                     }
                     Err(e) => {
-                        let tile_id = entry.path().file_stem().unwrap().to_string_lossy().to_string();
+                        let tile_id = entry
+                            .path()
+                            .file_stem()
+                            .unwrap()
+                            .to_string_lossy()
+                            .to_string();
                         eprintln!("Warning: corrupt tile {}: {}", tile_id, e);
                     }
                 }
@@ -116,7 +121,8 @@ impl Crystal {
 
     /// Forget tiles older than the given duration (using decay schedule).
     pub fn forget(&mut self, older_than: Duration) -> Result<usize> {
-        let cutoff = Utc::now() - chrono::Duration::from_std(older_than).unwrap_or(chrono::Duration::seconds(0));
+        let cutoff = Utc::now()
+            - chrono::Duration::from_std(older_than).unwrap_or(chrono::Duration::seconds(0));
         let mut forgotten = 0;
 
         let ids_to_check: Vec<TileId> = self.index.all_ids();
@@ -157,11 +163,11 @@ impl Crystal {
         let tile_count = self.index.len();
 
         let tiles_dir = self.path.join("tiles");
-        let total_bytes = fs::metadata(&tiles_dir)
-            .map(|m| m.len())
-            .unwrap_or(0);
+        let total_bytes = fs::metadata(&tiles_dir).map(|m| m.len()).unwrap_or(0);
 
-        let all_meta: Vec<&TileMeta> = self.index.all_ids()
+        let all_meta: Vec<&TileMeta> = self
+            .index
+            .all_ids()
             .iter()
             .filter_map(|id| self.index.get(id))
             .collect();
@@ -261,12 +267,20 @@ mod tests {
         // Crystallize with explicit constraints to ensure they're indexed.
         let mut salience1 = SalienceMap::default();
         salience1.constraints.insert("rust".into(), "Rust".into());
-        salience1.constraints.insert("programming".into(), "programming".into());
-        crystal.crystallize("Rust programming language features.", salience1).unwrap();
+        salience1
+            .constraints
+            .insert("programming".into(), "programming".into());
+        crystal
+            .crystallize("Rust programming language features.", salience1)
+            .unwrap();
 
         let mut salience2 = SalienceMap::default();
-        salience2.constraints.insert("python".into(), "Python".into());
-        crystal.crystallize("Python machine learning libraries.", salience2).unwrap();
+        salience2
+            .constraints
+            .insert("python".into(), "Python".into());
+        crystal
+            .crystallize("Python machine learning libraries.", salience2)
+            .unwrap();
 
         let results = crystal.recall_collective("rust programming", 10).unwrap();
         assert!(!results.is_empty());
@@ -278,10 +292,13 @@ mod tests {
         let mut crystal = Crystal::open(dir.path()).unwrap();
 
         let id = crystal
-            .crystallize("Temporary data", SalienceMap {
-                valence: Some(0.1),
-                ..Default::default()
-            })
+            .crystallize(
+                "Temporary data",
+                SalienceMap {
+                    valence: Some(0.1),
+                    ..Default::default()
+                },
+            )
             .unwrap();
 
         assert_eq!(crystal.stats().tile_count, 1);
@@ -301,7 +318,9 @@ mod tests {
             .crystallize("Original content", SalienceMap::default())
             .unwrap();
 
-        crystal.reconsolidate(&id, "Updated context information").unwrap();
+        crystal
+            .reconsolidate(&id, "Updated context information")
+            .unwrap();
 
         let rec = crystal.recall(&id, "Updated context").unwrap();
         assert!(rec.content.contains("[updated:") || !rec.content.is_empty());
