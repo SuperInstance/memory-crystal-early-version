@@ -40,3 +40,27 @@ assert!(!found.is_empty());
 ## Licence
 
 MIT
+
+## Installation
+
+```toml
+[dependencies]
+memory-crystal = "0.2"
+```
+
+## Example
+
+See [`examples/basic.rs`](examples/basic.rs) for the smallest working use:
+
+```sh
+cargo run --example basic
+```
+
+## Limitations
+
+This is a 0.x research-grade crate: the API may change between minor versions, and it has not been independently audited. Where results are numerical, they are computed in floating point with tolerances, so validate against your own references before relying on them in production.
+
+## Links
+
+- API docs: https://docs.rs/memory-crystal
+- crates.io: https://crates.io/crates/memory-crystal
