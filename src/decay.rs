@@ -35,7 +35,7 @@ impl DecaySchedule {
 
         let elapsed = now.signed_duration_since(tile.accessed_at);
         let elapsed_secs = elapsed.num_seconds().max(0) as f64;
-        let half_life_secs = self.half_life.as_secs() as f64;
+        let half_life_secs = self.half_life.as_secs_f64();
 
         // Effective half-life: high-valence memories decay slower.
         let valence_factor = 1.0 + self.valence_weight * tile.valence;
@@ -45,13 +45,18 @@ impl DecaySchedule {
         let access_factor = 1.0 + (tile.access_count as f64).ln().max(0.0) * 0.3;
         let adjusted_half_life = effective_half_life * access_factor;
 
-        let decay_constant = 0.693 / adjusted_half_life; // ln(2) / half_life
-        let retention = (-decay_constant * elapsed_secs).exp();
+        if elapsed_secs == 0.0 {
+            return 1.0;
+        }
+        // A zero or negative half-life keeps nothing.
+        if adjusted_half_life.is_nan() || adjusted_half_life <= 0.0 {
+            return 0.0;
+        }
+        let retention = (-std::f64::consts::LN_2 / adjusted_half_life * elapsed_secs).exp();
 
         retention.clamp(0.0, 1.0)
     }
 
-    /// Should this tile be forgotten based on decay?
     pub fn should_forget(&self, tile: &Tile, now: DateTime<Utc>) -> bool {
         self.retention(tile, now) < 0.1 // Below 10% retention = forget.
     }
@@ -63,7 +68,7 @@ impl DecaySchedule {
     pub fn reconsolidate(&self, tile: &mut Tile, new_context: &str) {
         // Reset the access clock.
         tile.accessed_at = Utc::now();
-        tile.access_count += 1;
+        tile.access_count = tile.access_count.saturating_add(1);
 
         // If new context adds constraints, merge them.
         if !new_context.is_empty() {
@@ -129,7 +134,11 @@ mod tests {
         let schedule = DecaySchedule::default();
         let tile = test_tile(0.5);
         let retention = schedule.retention(&tile, Utc::now());
-        assert!(retention > 0.99, "fresh tile should have ~1.0 retention, got {}", retention);
+        assert!(
+            retention > 0.99,
+            "fresh tile should have ~1.0 retention, got {}",
+            retention
+        );
     }
 
     #[test]
@@ -179,7 +188,12 @@ mod tests {
 
         let r1 = schedule.retention(&tile1, Utc::now());
         let r2 = schedule.retention(&tile2, Utc::now());
-        assert!(r2 > r1, "more accesses should retain better: {} vs {}", r2, r1);
+        assert!(
+            r2 > r1,
+            "more accesses should retain better: {} vs {}",
+            r2,
+            r1
+        );
     }
 
     #[test]

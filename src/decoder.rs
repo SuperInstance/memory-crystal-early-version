@@ -65,7 +65,8 @@ impl TileDecoder {
 
         // Boost confidence by valence and access count.
         let access_boost = (tile.access_count as f64).log2().max(0.0) * 0.05;
-        let confidence = (context_confidence * 0.7 + tile.valence * 0.2 + access_boost).clamp(0.0, 1.0);
+        let confidence =
+            (context_confidence * 0.7 + tile.valence * 0.2 + access_boost).clamp(0.0, 1.0);
 
         Reconstruction {
             content,
@@ -91,7 +92,11 @@ impl TileDecoder {
         // Use the highest-valence tile as the anchor.
         let anchor = tiles
             .iter()
-            .max_by(|a, b| a.valence.partial_cmp(&b.valence).unwrap_or(std::cmp::Ordering::Equal))
+            .max_by(|a, b| {
+                a.valence
+                    .partial_cmp(&b.valence)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             .unwrap();
 
         let content_parts: Vec<String> = tiles.iter().map(|t| t.summary.clone()).collect();
@@ -116,7 +121,11 @@ impl TileDecoder {
         // Truncate context window.
         let mut combined = content_parts.join("\n---\n");
         if combined.len() > self.context_window {
-            combined.truncate(self.context_window);
+            let mut end = self.context_window;
+            while !combined.is_char_boundary(end) {
+                end -= 1;
+            }
+            combined.truncate(end);
         }
 
         if !all_preserved.is_empty() {

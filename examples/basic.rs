@@ -1,8 +1,6 @@
 use std::time::Duration;
 
-use memory_crystal::{
-    Crystal, CrystalStats, DecaySchedule, SalienceMap, TelephoneChain,
-};
+use memory_crystal::{Crystal, DecaySchedule, SalienceMap, TelephoneChain};
 
 fn main() -> memory_crystal::Result<()> {
     println!("=== Memory Crystal: Basic Example ===\n");
@@ -45,14 +43,25 @@ fn main() -> memory_crystal::Result<()> {
     println!("\n--- Collective Recall ---");
     let results = crystal.recall_collective("production bug", 5)?;
     for rec in &results {
-        println!("  [{}] {:.2}: {}", rec.tile_id, rec.confidence, rec.content.chars().take(60).collect::<String>());
+        println!(
+            "  [{}] {:.2}: {}",
+            rec.tile_id,
+            rec.confidence,
+            rec.content.chars().take(60).collect::<String>()
+        );
     }
 
     // Reconsolidate.
     println!("\n--- Reconsolidation ---");
-    crystal.reconsolidate(&id1, "The bug was in the connection pool, not the database itself")?;
+    crystal.reconsolidate(
+        &id1,
+        "The bug was in the connection pool, not the database itself",
+    )?;
     let rec1_updated = crystal.recall(&id1, "bug connection pool")?;
-    println!("After reconsolidation: {}", rec1_updated.content.chars().take(80).collect::<String>());
+    println!(
+        "After reconsolidation: {}",
+        rec1_updated.content.chars().take(80).collect::<String>()
+    );
 
     // Stats.
     println!("\n--- Crystal Stats ---");
@@ -63,7 +72,7 @@ fn main() -> memory_crystal::Result<()> {
     // Telephone chain.
     println!("\n--- Telephone Chain ---");
     let mut chain = TelephoneChain::new(
-        "Alice reported a critical emergency in Seattle on March 15th involving Project Alpha."
+        "Alice reported a critical emergency in Seattle on March 15th involving Project Alpha.",
     );
     chain.add_round("Alice reported something important in Seattle on March 15th.");
     chain.add_round("Someone reported an issue in Seattle recently.");
@@ -81,7 +90,10 @@ fn main() -> memory_crystal::Result<()> {
     println!("\n--- Decay Schedule ---");
     let decay = DecaySchedule::default();
     println!("Half-life: {:?}", decay.half_life);
-    println!("Permanent threshold: {:.1}", decay.min_valence_for_permanent);
+    println!(
+        "Permanent threshold: {:.1}",
+        decay.min_valence_for_permanent
+    );
 
     // Forget (with very short duration — unlikely to forget fresh tiles).
     let forgotten = crystal.forget(Duration::from_secs(1))?;

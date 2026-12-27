@@ -63,7 +63,8 @@ impl TelephoneChain {
     ///
     /// Returns the round index where survival rate stops dropping significantly.
     pub fn crystallization_point(&self) -> Option<usize> {
-        if self.tiles.len() < 3 {
+        // With no facts to lose there is nothing to measure.
+        if self.tiles.len() < 3 || self.original_facts.is_empty() {
             return None;
         }
 
@@ -109,7 +110,16 @@ impl FactTracker {
 
     /// Record a round: check which original facts are still present in the tile.
     pub fn record_round(&mut self, tile: &Tile) {
-        let tile_text = format!("{} {}", tile.summary, tile.constraints.values().cloned().collect::<Vec<_>>().join(" ")).to_lowercase();
+        let tile_text = format!(
+            "{} {}",
+            tile.summary,
+            tile.constraints
+                .values()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" ")
+        )
+        .to_lowercase();
 
         for (key, original_value) in &self.facts {
             let survived = tile_text.contains(&original_value.to_lowercase());
@@ -139,14 +149,16 @@ mod tests {
 
     #[test]
     fn telephone_chain_basic() {
-        let chain = TelephoneChain::new("Alice went to Seattle on March 15th to work on Project Alpha.");
+        let chain =
+            TelephoneChain::new("Alice went to Seattle on March 15th to work on Project Alpha.");
         assert_eq!(chain.len(), 1);
         assert!(!chain.tiles[0].summary.is_empty());
     }
 
     #[test]
     fn add_rounds() {
-        let mut chain = TelephoneChain::new("Alice discovered a critical bug in the production system.");
+        let mut chain =
+            TelephoneChain::new("Alice discovered a critical bug in the production system.");
         chain.add_round("Alice found a bug in production.");
         chain.add_round("There was a bug found.");
         assert_eq!(chain.len(), 3);
@@ -168,14 +180,15 @@ mod tests {
         assert!(!timeline.is_empty());
 
         // First round should have all facts present.
-        for (_, rounds) in &timeline {
+        for rounds in timeline.values() {
             assert!(!rounds.is_empty());
         }
     }
 
     #[test]
     fn survival_rate_declines() {
-        let mut chain = TelephoneChain::new("Alice reported a critical emergency in Seattle on March 15th.");
+        let mut chain =
+            TelephoneChain::new("Alice reported a critical emergency in Seattle on March 15th.");
         let rate_0 = chain.fact_tracker.survival_rate(0);
 
         chain.add_round("Someone reported something somewhere.");
@@ -183,8 +196,8 @@ mod tests {
 
         // Generally, survival declines with lossy rounds.
         // (This is a heuristic test — exact behavior depends on the encoder.)
-        assert!(rate_0 >= 0.0 && rate_0 <= 1.0);
-        assert!(rate_1 >= 0.0 && rate_1 <= 1.0);
+        assert!((0.0..=1.0).contains(&rate_0));
+        assert!((0.0..=1.0).contains(&rate_1));
     }
 
     #[test]
