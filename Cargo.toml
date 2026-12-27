@@ -4,10 +4,14 @@ version = "0.2.0"
 edition = "2021"
 description = "Crystallized memory: lossy, reconstructive persistence for AI agents"
 license = "MIT"
-repository = "https://github.com/SuperInstance/memory-crystal"
+repository = "https://github.com/SuperInstance/memory-crystal-early-version"
 readme = "README.md"
 exclude = [".github/", "target/"]
 
+homepage = "https://github.com/SuperInstance/memory-crystal-early-version"
+documentation = "https://docs.rs/memory-crystal"
+keywords = ["memory", "crystal", "math", "algorithms"]
+categories = ["mathematics", "algorithms"]
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
